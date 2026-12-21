@@ -1,7 +1,9 @@
+import { hasEditorSession } from '../../lib/auth.js';
 import { clean, json, key, LIMIT, newId } from '../../lib/gift.js';
 
 /** 收下一棵树的照片、视频和音乐，存成一份礼物，返回它的编号 */
 export async function onRequestPost({ request, env }) {
+  if (!(await hasEditorSession(request, env))) return json({ error: 'unauthorized' }, 401);
   const declared = Number(request.headers.get('content-length'));
   if (declared > LIMIT) return json({ error: 'too-large' }, 413);
   const text = await request.text();

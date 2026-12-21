@@ -25,6 +25,158 @@ function replaceOnce(html, pattern, replace, label) {
   return out;
 }
 
+function withViewOnly(html) {
+  const styles = `<style id="xmas-view-only">
+    .toolbar [data-action="upload"],
+    .toolbar [data-action="gesture"],
+    [data-action="share"],
+    [data-action="export"],
+    [data-action="greeting"],
+    [data-action="greeting-done"],
+    [data-theme-open],
+    [data-theme-pick],
+    [data-tone],
+    [data-upload-input],
+    [data-greeting-input],
+    [data-caption-input],
+    [data-action="track"],
+    [data-action="default-track"],
+    #xmas-sound input[type="file"],
+    .theme-panel,
+    .writer,
+    .focus-bar,
+    .lens {
+      display: none !important;
+    }
+  </style>`;
+  return replaceOnce(html, '</head>', `${styles}</head>`, '只读展示样式');
+}
+
+function withEditor(html) {
+  const styles = `<style id="xmas-editor-gate-styles">
+    #xmas-editor-gate {
+      position: fixed;
+      inset: 0;
+      z-index: 2147483647;
+      display: grid;
+      place-items: center;
+      padding: 1.5rem;
+      color: #fff;
+      background: rgba(5, 9, 20, .97);
+      font: 16px/1.5 system-ui, sans-serif;
+    }
+    #xmas-editor-gate[hidden],
+    #xmas-editor-logout[hidden] {
+      display: none !important;
+    }
+    #xmas-editor-login {
+      display: grid;
+      gap: 1rem;
+      width: min(100%, 24rem);
+      padding: 1.5rem;
+      border: 1px solid rgba(255, 255, 255, .2);
+      border-radius: 1rem;
+      background: #101725;
+    }
+    #xmas-editor-login input,
+    #xmas-editor-login button,
+    #xmas-editor-logout {
+      padding: .75rem 1rem;
+      border: 1px solid rgba(255, 255, 255, .25);
+      border-radius: .6rem;
+      color: inherit;
+      background: #1b2940;
+      font: inherit;
+    }
+    #xmas-editor-login p {
+      min-height: 1.5em;
+      margin: 0;
+    }
+    #xmas-editor-logout {
+      position: fixed;
+      z-index: 2147483646;
+      top: 1rem;
+      right: 1rem;
+    }
+  </style>`;
+  const gate = `<div id="xmas-editor-gate" role="dialog" aria-modal="true" aria-labelledby="xmas-editor-title">
+    <form id="xmas-editor-login">
+      <strong id="xmas-editor-title">编辑入口</strong>
+      <label for="xmas-editor-password">管理员密码</label>
+      <input id="xmas-editor-password" type="password" autocomplete="current-password" required>
+      <button type="submit">登录</button>
+      <p id="xmas-editor-message" role="status"></p>
+    </form>
+  </div>
+  <button id="xmas-editor-logout" type="button" hidden>退出编辑</button>
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const gate = document.getElementById('xmas-editor-gate');
+      const form = document.getElementById('xmas-editor-login');
+      const password = document.getElementById('xmas-editor-password');
+      const message = document.getElementById('xmas-editor-message');
+      const logout = document.getElementById('xmas-editor-logout');
+      const showLogin = (text) => {
+        gate.hidden = false;
+        form.hidden = false;
+        logout.hidden = true;
+        message.textContent = text;
+      };
+      const showEditor = () => {
+        root.dataset.editorAuthenticated = '';
+        gate.hidden = true;
+        logout.hidden = false;
+      };
+      const checkSession = async () => {
+        try {
+          const response = await fetch('/api/auth/session', { cache: 'no-store' });
+          if (response.ok) return showEditor();
+          showLogin(response.status === 503 ? '编辑入口尚未配置，请先设置登录密钥。' : '请输入管理员密码。');
+        } catch {
+          showLogin('无法连接登录服务，请检查网络后重试。');
+        }
+      };
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const button = form.querySelector('button');
+        button.disabled = true;
+        message.textContent = '正在登录…';
+        try {
+          const response = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ password: password.value }),
+          });
+          if (!response.ok) {
+            message.textContent = response.status === 503 ? '编辑入口尚未配置，请先设置登录密钥。' : '密码不正确，请重试。';
+            return;
+          }
+          password.value = '';
+          showEditor();
+        } catch {
+          message.textContent = '无法连接登录服务，请检查网络后重试。';
+        } finally {
+          button.disabled = false;
+        }
+      });
+      logout.addEventListener('click', async () => {
+        try {
+          await fetch('/api/auth/logout', { method: 'POST' });
+          delete root.dataset.editorAuthenticated;
+          showLogin('已退出编辑。');
+          password.focus();
+        } catch {
+          showLogin('退出失败，请刷新页面后重试。');
+        }
+      });
+      checkSession();
+    })();
+  </script>`;
+  const page = replaceOnce(html, '</head>', `${styles}</head>`, '编辑入口样式');
+  return replaceOnce(page, '</body>', `${gate}</body>`, '编辑入口登录框');
+}
+
 /** 把 src/runtime.js 内联进单文件，并确保「更多」菜单里有分享链接与分享文件。可重复执行 */
 function withRuntime(html) {
   const OPEN = '<script id="xmas-gift-runtime">';
@@ -47,7 +199,7 @@ function emit(name, extension, bytes) {
   const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 10);
   const file = `${name}.${hash}${extension}`;
   writeFileSync(join(ASSETS, file), bytes);
-  return `/assets/${file}`;
+  return `assets/${file}`;
 }
 
 /** 单文件拆成网页版：页面只留结构、样式与入口脚本，大件按需从 assets/ 取 */
@@ -95,11 +247,14 @@ writeFileSync(src('page.html'), page);
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(ASSETS, { recursive: true });
 
-const site = split(page);
+const publishedPage = withViewOnly(page);
+const site = split(publishedPage);
+const editor = split(withEditor(page));
 const diagnose = replaceOnce(site, '<meta charset="utf-8">', () => `<meta charset="utf-8"><script>${inlineSafe(read(src('diagnose.js')), 'diagnose.js')}</script>`, '诊断脚本插入点');
 
-writeFileSync(join(OUT, 'offline.html'), page);
+writeFileSync(join(OUT, 'offline.html'), publishedPage);
 writeFileSync(join(OUT, 'index.html'), site);
+writeFileSync(join(OUT, 'editor.html'), editor);
 writeFileSync(join(OUT, 'diagnose.html'), diagnose);
 copyFileSync(src('_headers'), join(OUT, '_headers'));
 

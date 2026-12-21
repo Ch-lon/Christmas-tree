@@ -24,9 +24,11 @@
 - `src/diagnose.js`：诊断面板，打开 10 秒后在顶部显示浏览器内核、特性支持与报错，用来排查微信等内置浏览器的兼容问题
 - `src/_headers`：`assets/` 下的文件名带内容哈希，缓存一年
 - `scripts/build.mjs`：由 `src/page.html` 生成 `public/`（不进 git）
-  - `index.html`：网页版，首屏约 0.2 MB。字体按字分片下载，手势的 wasm 与模型（约 8 MB）点开手势时才下载
+  - `index.html`：访客只读网页版，首屏约 0.2 MB。字体按字分片下载，手势的 wasm 与模型（约 8 MB）点开手势时才下载
+  - `editor.html`：管理员编辑页，需密码登录；分享上传接口也验证登录状态
   - `offline.html`：完整单文件，网页版的「分享文件」以它为底打包
   - `diagnose.html`：网页版加诊断面板
+- `functions/api/auth/`：管理员登录、会话检查和退出
 - `functions/api/share.js`：`POST /api/share`，收下礼物存进 R2，返回编号
 - `functions/api/share/[id].js`：`GET /api/share/<编号>`，取回礼物
 - `lib/gift.js`：礼物的大小上限（30 MB）、条数上限（24）与字段校验
@@ -42,6 +44,24 @@
 - `npm run deploy`：部署到 Cloudflare Pages
 - `npm run serve`：只跑分享接口，http://localhost:8787
 - `npm run deploy:server`：部署到自己的服务器
+
+## 编辑入口与只读分享
+
+- 访客打开网站首页或 `/?g=<编号>`：只能浏览和操作树，不能上传、改主题、编辑祝福或再创建分享链接。
+- 管理员打开 `/editor.html`：输入管理员密码后可编辑内容、上传照片或音乐，并生成访客只读的分享链接。
+- 编辑会话 12 小时后过期。分享链接中的礼物存在 R2，按桶的生命周期规则 30 天后删除。
+- 分享链接是内容快照；后续修改后需要重新生成链接。
+
+部署后为 Pages 项目设置两个密钥，不要提交到 Git：
+
+```
+npx wrangler pages secret put EDITOR_PASSWORD --project-name xmas
+npx wrangler pages secret put EDITOR_SESSION_SECRET --project-name xmas
+```
+
+`EDITOR_PASSWORD` 使用至少 16 个字符的强密码。`EDITOR_SESSION_SECRET` 使用随机生成的至少 32 字节密钥，例如通过 `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"` 生成；在 Wrangler 提示时粘贴，不要发到聊天或写进源码。
+
+绑定自己的 Cloudflare 域名后，建议在 WAF 为 `/api/auth/login` 设置登录限流，并为 `/api/share` 的 POST 请求设置上传限流。
 
 ## 部署到自己的服务器
 
