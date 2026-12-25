@@ -31,7 +31,7 @@
 - `functions/api/auth/`：管理员登录、会话检查和退出
 - `functions/api/share.js`：`POST /api/share`，收下礼物存进 R2，返回编号
 - `functions/api/share/[id].js`：`GET /api/share/<编号>`，取回礼物
-- `lib/gift.js`：礼物的大小上限（30 MB）、条数上限（24）与字段校验
+- `lib/gift.js`：礼物请求大小上限（100 MB）、条数上限（24）与字段校验
 - `server/server.mjs`：在自己的服务器上跑上面两个接口，与 Cloudflare 共用同一份处理函数，礼物存在本地磁盘
 - `server/nginx.conf`：自己服务器上的 nginx 站点配置：静态文件、缓存、限流、转发接口
 - `scripts/deploy-server.sh`：部署到自己的服务器
