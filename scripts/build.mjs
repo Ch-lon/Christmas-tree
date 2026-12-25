@@ -196,6 +196,32 @@ function withRuntime(html) {
   return html.replace(/<!-- 不常用的操作：[^>]*-->/, '<!-- 不常用的操作：分享链接、分享文件、主题、祝福语、全屏、隐藏界面 -->');
 }
 
+/** 视频可能在移动端一直等不到解码事件，不能让它阻塞照片恢复和后续上传 */
+function withMediaRestoreSafety(html) {
+  const replacements = [
+    [
+      'async restore(){let e=[];try{e=await we()}catch{}for(let t of e.slice(0,24))await this.#u({kind:t.kind,media:t}).catch(()=>void 0);this.#a.length||await this.#d()}',
+      'async restore(){let e=[];try{e=await we()}catch{}let t=e.slice(0,24).sort((e,t)=>Number(e.kind===`video`)-Number(t.kind===`video`));for(let e of t)await this.#u({kind:e.kind,media:e}).catch(()=>void 0);this.#a.length||await this.#d()}',
+      '照片优先恢复',
+    ],
+    [
+      'async add(e){let t=e.slice(0,this.room);this.#c()||this.#f();let n=0;',
+      'async add(e){let t=e.slice(0,this.room).sort((e,t)=>Number(e.kind===`video`)-Number(t.kind===`video`));this.#c()||this.#f();let n=0;',
+      '上传时照片优先处理',
+    ],
+    [
+      'await new Promise((e,t)=>{r.addEventListener(`loadeddata`,()=>e(),{once:!0}),r.addEventListener(`error`,()=>t(Error(`\u89c6\u9891\u8bfb\u4e0d\u51fa\u6765`)),{once:!0})})',
+      'await new Promise((e,t)=>{let n;const o=()=>{clearTimeout(n);r.removeEventListener(`error`,i);e()},i=()=>{clearTimeout(n);r.removeEventListener(`loadeddata`,o);t(Error(`\u89c6\u9891\u8bfb\u4e0d\u51fa\u6765`))};n=setTimeout(()=>{r.removeEventListener(`loadeddata`,o);r.removeEventListener(`error`,i);t(Error(`\u89c6\u9891\u52a0\u8f7d\u8d85\u65f6`))},8000);r.addEventListener(`loadeddata`,o,{once:!0});r.addEventListener(`error`,i,{once:!0})})',
+      '视频解码超时',
+    ],
+  ];
+  for (const [before, after, label] of replacements) {
+    if (html.includes(after)) continue;
+    html = replaceOnce(html, before, after, label);
+  }
+  return html;
+}
+
 /** 写进 assets/，返回站内地址。同样的内容得到同样的文件名 */
 function emit(name, extension, bytes) {
   const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 10);
@@ -243,7 +269,7 @@ function split(html) {
   return html;
 }
 
-const page = withRuntime(read(src('page.html')));
+const page = withMediaRestoreSafety(withRuntime(read(src('page.html'))));
 writeFileSync(src('page.html'), page);
 
 rmSync(OUT, { recursive: true, force: true });
