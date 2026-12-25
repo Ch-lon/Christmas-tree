@@ -853,6 +853,7 @@ void main() {
   const PHOTOS = 'photos';
   const MUSIC = 'music';
   const TRACK = 'track';
+  const MUSIC_SETTING = 'xmas-music-enabled';
   const GIFT = 'xmas-gift';
   const SETTINGS = 'xmas-gift-settings';
   const GREETING = 'xmas-greeting';
@@ -863,6 +864,9 @@ void main() {
   const RUNTIME = '<script id="xmas-gift-runtime">';
   const SHARE_LIMIT = 30 * 1024 * 1024;
   const online = location.protocol === 'https:' || location.protocol === 'http:';
+  if (document.getElementById(GIFT) || (online && new URLSearchParams(location.search).get('g'))) {
+    document.documentElement.dataset.sharedGift = '';
+  }
   // 本地单文件：页面脚本还没跑，这时的 DOM 就是原始文件，分享文件时以它为底
   // 网页版拆开加载，分享文件时改取完整的单文件 /offline.html
   const source = online ? null : '<!DOCTYPE html>' + document.documentElement.outerHTML;
@@ -943,10 +947,13 @@ void main() {
   }
 
   // 第一次打开一份礼物时，先把照片、音乐和祝福语放进这台浏览器，树再去读；之后的改动归对方自己
-  // 只还原送礼人的音乐开关，散成星河之类的状态不同步，每个人第一次打开都看默认的出场
+  // 音乐和音效默认开启，散成星河之类的状态不同步，每个人第一次打开都看默认的出场
   // 送礼人的设置记在本地，再打开同一份礼物不用重新下载也能还原
   const settled = (gift) => {
-    const settings = gift.settings ? { music: gift.settings.music === true } : null;
+    const settings = {
+      music: gift.settings?.music !== false,
+      effects: gift.settings?.effects !== false,
+    };
     remember(SETTINGS, JSON.stringify(settings));
     return settings;
   };
@@ -988,6 +995,7 @@ void main() {
   const tree = document.querySelector('xmas-tree');
   const button = (action) => tree?.querySelector('[data-action="' + action + '"]');
   const pressed = (action) => button(action)?.getAttribute('aria-pressed') === 'true';
+  button('music')?.addEventListener('click', () => remember(MUSIC_SETTING, pressed('music') ? '0' : '1'));
   const treeReady = () =>
     new Promise((ok) => {
       if (!tree) return;
@@ -997,9 +1005,10 @@ void main() {
       check();
     });
 
-  /** 送礼人开着音乐就为对方放上。浏览器不许网页自己出声，等对方第一次点屏幕时再放 */
+  /** 音乐默认开启；浏览器不许网页自己出声，等对方第一次点屏幕时再放 */
   async function restore(settings) {
     await treeReady();
+    if (settings.effects && !pressed('effects')) button('effects')?.click();
     if (!settings.music || pressed('music')) return;
     note('点一下屏幕播放音乐', true);
     const events = ['pointerup', 'keydown'];
@@ -1012,7 +1021,7 @@ void main() {
     };
     for (const type of events) addEventListener(type, play, true);
   }
-  ready.then((settings) => settings && restore(settings));
+  ready.then((settings) => restore(settings ?? { music: recall(MUSIC_SETTING) !== '0', effects: true }));
 
   // 祝福语：显示在标题下面，从「更多」里打开底部的输入框来写，边写边显示
   const greeting = tree?.querySelector('[data-greeting]');
@@ -1165,7 +1174,14 @@ void main() {
     const items = await Promise.all(
       photos.map(async ({ id, kind, caption, added, blob }) => ({ id, kind: kind ?? 'photo', caption, added, blob: await encode(blob) })),
     );
-    return { items, track: music ? await encode(music) : null, greeting, theme: tree?.dataset.theme, palette: tree?.dataset.palette, settings: { music: pressed('music') } };
+    return {
+      items,
+      track: music ? await encode(music) : null,
+      greeting,
+      theme: tree?.dataset.theme,
+      palette: tree?.dataset.palette,
+      settings: { music: recall(MUSIC_SETTING) !== '0', effects: pressed('effects') },
+    };
   }
 
   async function exportFile() {

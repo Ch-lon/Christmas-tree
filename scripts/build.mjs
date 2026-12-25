@@ -28,24 +28,26 @@ function replaceOnce(html, pattern, replace, label) {
 function withViewOnly(html) {
   const styles = `<style id="xmas-view-only">
     .toolbar [data-action="upload"],
-    .toolbar [data-action="gesture"],
     [data-action="share"],
     [data-action="export"],
     [data-action="greeting"],
     [data-action="greeting-done"],
-    [data-theme-open],
-    [data-theme-pick],
-    [data-tone],
     [data-upload-input],
     [data-greeting-input],
     [data-caption-input],
-    [data-action="track"],
-    [data-action="default-track"],
-    #xmas-sound input[type="file"],
-    .theme-panel,
     .writer,
-    .focus-bar,
-    .lens {
+    .focus-bar {
+      display: none !important;
+    }
+    html:not([data-shared-gift]) .toolbar [data-action="gesture"],
+    html:not([data-shared-gift]) [data-action="track"],
+    html:not([data-shared-gift]) [data-action="default-track"],
+    html:not([data-shared-gift]) #xmas-sound input[type="file"],
+    html:not([data-shared-gift]) [data-theme-open],
+    html:not([data-shared-gift]) [data-theme-pick],
+    html:not([data-shared-gift]) [data-tone],
+    html:not([data-shared-gift]) .theme-panel,
+    html:not([data-shared-gift]) .lens {
       display: none !important;
     }
   </style>`;
