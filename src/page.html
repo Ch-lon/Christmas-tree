@@ -863,6 +863,9 @@ void main() {
   const CAMERA_COLOR = 'xmas-camera-color';
   const RUNTIME = '<script id="xmas-gift-runtime">';
   const SHARE_LIMIT = 100 * 1024 * 1024;
+  const TRIES = 3;
+  const RETRY_WAIT = 2000;
+  const ERROR_LIMIT = 200;
   const online = location.protocol === 'https:' || location.protocol === 'http:';
   if (document.getElementById(GIFT) || (online && new URLSearchParams(location.search).get('g'))) {
     document.documentElement.dataset.sharedGift = '';
@@ -931,19 +934,102 @@ void main() {
     if (!stay) timer = setTimeout(() => delete tree.dataset.notice, 2800);
   };
 
-  /** 礼物来自文件里内嵌的一份，或者链接上的 ?g= 编号 */
-  async function incoming() {
-    const embedded = document.getElementById(GIFT);
-    if (embedded) return JSON.parse(embedded.textContent);
-    const id = online && new URLSearchParams(location.search).get('g');
-    if (!id) return null;
-    const response = await fetch('/api/share/' + encodeURIComponent(id));
-    if (response.status === 404) {
-      note('这份礼物已经过期了');
-      return null;
-    }
+  // 礼物来自文件里内嵌的一份，或者链接上的 ?g= 编号；内嵌了礼物就不看链接
+  const embedded = document.getElementById(GIFT);
+  const linkId = !embedded && online ? new URLSearchParams(location.search).get('g') : null;
+  const giftUrl = (id) => '/api/share/' + encodeURIComponent(id);
+
+  // 这次打开的加载情况，自动发给服务器，管理员登录后在 /api/report/<编号> 查看
+  const trace = { textMs: null, received: 0, total: null, tries: 0, error: '' };
+  const errorText = (error) => String(error?.message ?? error).slice(0, ERROR_LIMIT);
+  const report = (outcome) => {
+    if (!linkId) return;
+    const body = JSON.stringify({ gift: linkId, outcome, ms: Math.round(performance.now()), ...trace });
+    // sendBeacon 在页面关掉时也能发出去；按纯文本发，有的浏览器不让 sendBeacon 发 JSON 类型
+    try {
+      if (navigator.sendBeacon && navigator.sendBeacon('/api/report', body)) return;
+    } catch {}
+    fetch('/api/report', { method: 'POST', body, keepalive: true }).catch(() => {});
+  };
+  // 照片还没下完，对方就切走或关掉了页面，记一笔
+  let downloading = false;
+  let leftReported = false;
+  const leave = () => {
+    if (!downloading || leftReported) return;
+    leftReported = true;
+    report('left');
+  };
+  addEventListener('pagehide', leave);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && leave());
+
+  const mb = (bytes) => (bytes / 1024 / 1024).toFixed(1);
+  /** 下载整份礼物，边收边在提示里报进度；服务器给了原始大小就报成「3.2 / 9.1 MB」。过期返回 null */
+  async function download(id) {
+    const response = await fetch(giftUrl(id));
+    if (response.status === 404) return null;
     if (!response.ok) throw new Error('礼物读取失败 ' + response.status);
-    return response.json();
+    const total = Number(response.headers.get('x-gift-bytes')) || null;
+    trace.total = total;
+    trace.received = 0;
+    if (!response.body) return response.json();
+    const reader = response.body.getReader();
+    const chunks = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      trace.received += value.byteLength;
+      note('正在取照片 ' + mb(trace.received) + (total ? ' / ' + mb(total) : '') + ' MB', true);
+    }
+    return JSON.parse(await new Blob(chunks).text());
+  }
+  /** 网络断了隔一会儿再试，一共试 TRIES 次 */
+  async function downloadWithRetry(id) {
+    for (let attempt = 1; ; attempt++) {
+      trace.tries = attempt;
+      try {
+        return await download(id);
+      } catch (error) {
+        trace.error = errorText(error);
+        if (attempt === TRIES) throw error;
+        note('网络断了，' + RETRY_WAIT / 1000 + ' 秒后重试', true);
+        await new Promise((ok) => setTimeout(ok, RETRY_WAIT));
+      }
+    }
+  }
+
+  // 祝福语和主题先到先显示，不等照片
+  let textArrived;
+  const textReady = new Promise((ok) => (textArrived = ok));
+  const rememberText = (gift) => {
+    remember(GREETING, tidy(gift.greeting));
+    remember(THEME, gift.theme ?? '');
+    remember(PALETTE, gift.palette ?? '');
+  };
+  const expired = () => {
+    note('这份礼物已经过期了');
+    report('expired');
+    return null;
+  };
+  /** 按链接取礼物：先取文字部分，只有几百字节，再下照片、视频和音乐 */
+  async function fromLink(id) {
+    try {
+      const response = await fetch(giftUrl(id) + '?part=text');
+      if (response.status === 404) return expired();
+      if (response.ok) {
+        rememberText(await response.json());
+        trace.textMs = Math.round(performance.now());
+        textArrived();
+      }
+    } catch {
+      // 文字部分没取到不要紧，整份礼物里也有
+    }
+    downloading = true;
+    try {
+      return (await downloadWithRetry(id)) ?? expired();
+    } finally {
+      downloading = false;
+    }
   }
 
   // 第一次打开一份礼物时，先把照片、音乐和祝福语放进这台浏览器，树再去读；之后的改动归对方自己
@@ -958,9 +1044,11 @@ void main() {
     return settings;
   };
   const ready = (async () => {
-    const id = document.getElementById(GIFT) ? null : online && new URLSearchParams(location.search).get('g');
-    if (id && recall(GIFT) === id) return JSON.parse(recall(SETTINGS) ?? 'null');
-    const gift = await incoming();
+    if (linkId && recall(GIFT) === linkId) {
+      report('local');
+      return JSON.parse(recall(SETTINGS) ?? 'null');
+    }
+    const gift = embedded ? JSON.parse(embedded.textContent) : linkId ? await fromLink(linkId) : null;
     if (!gift) return null;
     if (recall(GIFT) === gift.id) return settled(gift);
     const photos = await Promise.all(gift.items.map(async (item) => ({ ...item, blob: await decode(item.blob) })));
@@ -980,16 +1068,22 @@ void main() {
     } finally {
       db.close();
     }
-    remember(GREETING, tidy(gift.greeting));
-    remember(THEME, gift.theme ?? '');
-    remember(PALETTE, gift.palette ?? '');
+    rememberText(gift);
     remember(GIFT, gift.id);
+    if (linkId) {
+      note('照片都到了');
+      report('done');
+    }
     return settled(gift);
   })().catch((error) => {
     console.error('礼物没能挂上树', error);
     note('礼物没能打开，刷新再试一次');
+    trace.error = errorText(error);
+    report('failed');
     return null;
   });
+  // 文字部分没单独取到时，等整份礼物到了再显示
+  ready.then(textArrived);
   globalThis.__xmasGiftReady = ready;
 
   const tree = document.querySelector('xmas-tree');
@@ -1031,7 +1125,7 @@ void main() {
     greeting.textContent = text;
     greeting.hidden = !text;
   };
-  ready.then(() => showGreeting(tidy(recall(GREETING))));
+  textReady.then(() => showGreeting(tidy(recall(GREETING))));
   const writing = (open) => {
     if (!tree || !greetingInput) return;
     tree.toggleAttribute('data-writing', open);
@@ -1078,7 +1172,7 @@ void main() {
   };
   const savedTheme = () => useTheme(recall(THEME), recall(PALETTE));
   savedTheme();
-  ready.then(savedTheme);
+  textReady.then(savedTheme);
   const choose = (id, palette) => {
     remember(THEME, id);
     if (palette) remember(PALETTE, palette);
@@ -1153,7 +1247,8 @@ void main() {
       attributes: true,
       attributeFilter: ['data-fallback'],
     });
-    ready
+    // 片头只等祝福语，照片下载中也照常放完，进度显示在底部提示里
+    textReady
       .then(() => Promise.all([treeReady().then(() => sleep(GATHER)), ...writes().map((animation) => animation.finished)]))
       .then(() => sleep(greeting && !greeting.hidden ? HOLD.greeting : HOLD.title))
       .then(() => end(true), () => end(true));
