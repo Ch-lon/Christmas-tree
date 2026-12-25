@@ -1,4 +1,4 @@
-// 由单文件源 src/page.html 生成 public/：
+﻿// 由单文件源 src/page.html 生成 public/：
 // - offline.html：完整单文件，本地双击与「分享文件」都用它
 // - index.html：网页版，字体、手势资源与按需脚本拆进 assets/，文件名带内容哈希，长期缓存
 // - diagnose.html：网页版加诊断面板，用来排查内置浏览器的兼容问题
@@ -216,8 +216,26 @@ function withMediaRestoreSafety(html) {
     ],
   ];
   for (const [before, after, label] of replacements) {
-    if (html.includes(after)) continue;
+    if (html.includes(after) || html.includes('x5-playsinline')) continue;
     html = replaceOnce(html, before, after, label);
+  }
+  // ?????????????????????? play() ?????????????????? play()
+  if (!html.includes('x5-playsinline')) {
+    const kick = '`const kick=()=>{r.play().catch(()=>void 0)},wx=()=>kick();document.addEventListener(`WeixinJSBridgeReady`,wx),document.addEventListener(`touchstart`,kick,{once:!0,passive:!0}),document.addEventListener(`pointerdown`,kick,{once:!0,passive:!0});const off=()=>{document.removeEventListener(`WeixinJSBridgeReady`,wx),document.removeEventListener(`touchstart`,kick),document.removeEventListener(`pointerdown`,kick)};';
+    const setup =
+      'r.muted=!0,r.defaultMuted=!0,r.loop=!0,r.playsInline=!0,r.preload=`auto`;for(let e of[`muted`,`playsinline`,`webkit-playsinline`,`x5-playsinline`])r.setAttribute(e,``);' +
+      'r.style.cssText=`position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none;z-index:-1`;r.src=URL.createObjectURL(t),document.body.appendChild(r);' +
+      kick.slice(1, -1) + ';try{await new Promise';
+    const patches = [
+      ['r.muted=!0,r.loop=!0,r.playsInline=!0,r.preload=`auto`,r.src=URL.createObjectURL(t);try{await new Promise', setup, '??????'],
+      [
+        'r.addEventListener(`loadeddata`,o,{once:!0});r.addEventListener(`error`,i,{once:!0})})}catch(e){throw URL.revokeObjectURL(r.src),e}return this.#e.set',
+        'r.addEventListener(`loadeddata`,o,{once:!0});r.addEventListener(`canplay`,o,{once:!0});r.addEventListener(`error`,i,{once:!0});r.readyState>=2?o():(r.load(),kick())})}catch(e){throw off(),URL.revokeObjectURL(r.src),r.remove(),e}off();return this.#e.set',
+        '??????',
+      ],
+      ['t.video.pause(),URL.revokeObjectURL(t.video.src),', 't.video.pause(),t.video.remove(),URL.revokeObjectURL(t.video.src),', '????'],
+    ];
+    for (const [before, after, label] of patches) html = replaceOnce(html, before, () => after, label);
   }
   return html;
 }
